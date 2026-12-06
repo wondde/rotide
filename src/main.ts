@@ -5,7 +5,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { createEditor } from "./editor";
-import { api, basename, dirname, formatSize } from "./fs";
+import { api, basename, dirname, formatSize, type GitState } from "./fs";
 import { isMarkdown, languageFor, mediaKind } from "./lang";
 import { renderMarkdown } from "./markdown";
 import { Palette } from "./palette";
@@ -27,6 +27,17 @@ const state = {
   mtime: 0,
   /** Disk changed while there were unsaved edits; warned once. */
   conflictWarned: false,
+  /** Git status of every changed file under the root. */
+  git: {} as Record<string, GitState>,
+};
+
+const GIT_LABEL: Record<GitState, string> = {
+  modified: "수정됨",
+  added: "추가됨",
+  untracked: "새 파일",
+  deleted: "삭제됨",
+  renamed: "이름 바뀜",
+  conflict: "충돌",
 };
 
 const editor = createEditor($("editor"), () => {
@@ -83,6 +94,10 @@ function updateStatus() {
   $("dirty").style.visibility = state.dirty ? "visible" : "hidden";
   const lang = !state.isText ? "" : isMarkdown(state.file) ? "Markdown" : languageFor(state.file)?.name ?? "Plain Text";
   $("lang").textContent = state.mode === "code" ? `${lang} · ${editor.view.state.doc.lines}줄` : lang;
+  const git = state.git[state.file];
+  const chip = $("git");
+  chip.textContent = git ? GIT_LABEL[git] : "";
+  chip.className = git ? `git-${git}` : "";
   const toggle = $("mode-toggle");
   toggle.hidden = !state.isText;
   toggle.textContent = state.editing ? "완료" : "편집";
@@ -115,7 +130,10 @@ async function openTarget(path: string) {
   void api.markUsed();
   app.classList.remove("no-root");
   rememberRecent(resolved.file ?? resolved.root);
-  if (resolved.root !== tree.root) await tree.setRoot(resolved.root);
+  if (resolved.root !== tree.root) {
+    state.git = {};
+    await tree.setRoot(resolved.root);
+  }
   if (resolved.file) {
     await openFile(resolved.file, true);
     await tree.reveal(resolved.file);
@@ -131,6 +149,7 @@ async function openTarget(path: string) {
       showMessage(`${basename(resolved.root)}`, "왼쪽에서 파일을 고르거나 ⌘P로 찾아보세요.");
     }
     $("sidebar").focus();
+    void refreshGit();
   }
 }
 
@@ -189,6 +208,7 @@ async function openFile(path: string, skipConfirm = false) {
     } else {
       setMode("code");
     }
+    void refreshGit();
   } else if (data.kind === "binary") {
     showMessage("미리 볼 수 없는 파일이에요", `바이너리 파일 · ${formatSize(data.size)}`, true);
   } else {
@@ -260,6 +280,7 @@ async function saveFile(): Promise<boolean> {
     state.dirty = false;
     state.conflictWarned = false;
     updateStatus();
+    void refreshGit();
     toast("저장했어요");
     return true;
   } catch (e) {
@@ -312,6 +333,38 @@ async function checkDisk() {
   editor.reload(data.text);
   if (state.mode === "markdown") await showMarkdown(data.text);
   updateStatus();
+  void refreshGit();
+}
+
+// ---------- git ----------
+
+let gitBusy = false;
+/** Refresh tree colors and the current file's changed-line markers. */
+async function refreshGit() {
+  const root = tree.root;
+  if (!root || gitBusy || document.hidden) return;
+  gitBusy = true;
+  try {
+    const status = await api.gitStatus(root);
+    if (root !== tree.root) return;
+    state.git = status.files;
+    tree.setGit(status.files);
+    const file = state.file;
+    if (state.isText && file) {
+      const git = status.files[file];
+      const lines = editor.view.state.doc.lines;
+      const hunks =
+        git === "untracked" || git === "added"
+          ? [{ start: 1, end: lines, kind: "added" as const }]
+          : git
+            ? await api.gitDiff(file)
+            : [];
+      if (file === state.file && !state.dirty) editor.setGitHunks(hunks);
+    }
+    updateStatus();
+  } finally {
+    gitBusy = false;
+  }
 }
 
 // ---------- recent ----------
@@ -492,11 +545,12 @@ async function init() {
   });
   await win.onFocusChanged(({ payload: focused }) => {
     if (focused) {
-      void tree.refresh();
+      void tree.refresh().then(refreshGit);
       void checkDisk();
     }
   });
   setInterval(() => void checkDisk(), 1000);
+  setInterval(() => void refreshGit(), 3000);
 
   showWelcome();
   await takePending();

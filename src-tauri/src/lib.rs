@@ -1,3 +1,6 @@
+mod git;
+mod search;
+
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -122,7 +125,7 @@ async fn list_files(root: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn read_file(path: String) -> Result<FileData, String> {
+async fn read_file(path: String) -> Result<FileData, String> {
     let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
     let (size, mtime) = (meta.len(), mtime_ms(&meta));
     if size > MAX_TEXT_BYTES {
@@ -264,7 +267,10 @@ pub fn run() {
             write_file,
             take_initial_path,
             mark_used,
-            dismiss
+            dismiss,
+            git::git_status,
+            git::git_diff,
+            search::search
         ])
         .build(tauri::generate_context!())
         .expect("error while building rotide")

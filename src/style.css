@@ -27,6 +27,10 @@
   --t-tag: #b42318;
   --t-meta: #6b6b6b;
   --t-heading: #1f1e1c;
+
+  --git-add: #2f9e44;
+  --git-mod: #c88a04;
+  --git-del: #d9480f;
 }
 
 :root[data-theme="dark"] {
@@ -53,6 +57,10 @@
     --t-tag: #f2877b;
     --t-meta: #a09b93;
     --t-heading: #f5f2ec;
+
+  --git-add: #69c77b;
+  --git-mod: #e5b544;
+  --git-del: #f07a5a;
 }
 
 * { box-sizing: border-box; }
@@ -166,6 +174,18 @@ kbd {
 .row .name { overflow: hidden; text-overflow: ellipsis; }
 .row.dir .name { font-weight: 500; }
 
+/* git status in the tree */
+.row .badge { margin-left: auto; padding-left: 8px; font-size: 11px; font-weight: 600; opacity: 0.9; }
+.row.git-modified .name, .row.git-modified .badge, .row.git-renamed .name, .row.git-renamed .badge { color: var(--git-mod); }
+.row.git-added .name, .row.git-added .badge, .row.git-untracked .name, .row.git-untracked .badge { color: var(--git-add); }
+.row.git-conflict .name, .row.git-conflict .badge { color: var(--git-del); }
+.row.git-dir .name::after { content: " •"; color: var(--git-mod); }
+#sidebar:focus .row.selected .name, #sidebar:focus .row.selected .badge { color: #fff; }
+#git { font-weight: 600; }
+#git.git-modified, #git.git-renamed { color: var(--git-mod); }
+#git.git-added, #git.git-untracked { color: var(--git-add); }
+#git.git-conflict, #git.git-deleted { color: var(--git-del); }
+
 /* ---------- main view ---------- */
 
 #view { position: relative; overflow: hidden; min-width: 0; }
@@ -182,6 +202,11 @@ kbd {
 #editor .cm-scroller { font-family: var(--mono); line-height: 1.6; user-select: text; }
 #editor .cm-content { padding: 14px 0 40vh; caret-color: var(--accent); }
 #app:not(.editing) #editor .cm-cursor { display: none !important; }
+#editor .cm-git-gutter { width: 4px; }
+#editor .cm-git-gutter .cm-gutterElement { margin: 0; }
+#editor .cm-git-added { background: var(--git-add); }
+#editor .cm-git-modified { background: var(--git-mod); }
+#editor .cm-git-deleted { background: linear-gradient(to bottom, var(--git-del) 0 4px, transparent 4px); }
 #editor .cm-gutters { background: var(--bg); border: none; color: var(--fg-faint); padding-left: 8px; }
 #editor .cm-lineNumbers .cm-gutterElement { padding: 0 10px 0 6px; }
 #editor .cm-foldGutter span { color: var(--fg-faint); padding: 0 4px; }

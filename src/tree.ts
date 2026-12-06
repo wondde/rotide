@@ -1,4 +1,4 @@
-import { api, dirname, type Entry } from "./fs";
+import { api, dirname, type Entry, type GitState } from "./fs";
 
 interface Row {
   entry: Entry;
@@ -12,6 +12,9 @@ export class Tree {
   private children = new Map<string, Entry[]>();
   private expanded = new Set<string>();
   private rows: Row[] = [];
+  private git: Record<string, GitState> = {};
+  /** Folders that contain at least one changed file. */
+  private gitDirs = new Set<string>();
 
   constructor(
     private el: HTMLElement,
@@ -34,7 +37,23 @@ export class Tree {
     this.children.clear();
     this.expanded = new Set([root]);
     this.selected = "";
+    this.git = {};
+    this.gitDirs.clear();
     await this.load(root);
+    this.render();
+  }
+
+  /** Color files by git status. Re-renders only when something changed. */
+  setGit(files: Record<string, GitState>) {
+    const same =
+      Object.keys(files).length === Object.keys(this.git).length &&
+      Object.entries(files).every(([k, v]) => this.git[k] === v);
+    if (same) return;
+    this.git = files;
+    this.gitDirs.clear();
+    for (const path of Object.keys(files)) {
+      for (let d = dirname(path); d.length > 1 && !this.gitDirs.has(d); d = dirname(d)) this.gitDirs.add(d);
+    }
     this.render();
   }
 
@@ -112,6 +131,16 @@ export class Tree {
       name.className = "name";
       name.textContent = entry.name;
       row.append(twisty, name);
+      const git = this.git[entry.path];
+      if (git) {
+        row.classList.add(`git-${git}`);
+        const badge = document.createElement("span");
+        badge.className = "badge";
+        badge.textContent = { modified: "M", added: "A", untracked: "U", deleted: "D", renamed: "R", conflict: "!" }[git];
+        row.append(badge);
+      } else if (entry.is_dir && this.gitDirs.has(entry.path)) {
+        row.classList.add("git-dir");
+      }
       frag.append(row);
     });
     this.el.replaceChildren(frag);

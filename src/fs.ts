@@ -11,6 +11,29 @@ export type FileData =
   | { kind: "binary"; size: number; mtime: number }
   | { kind: "too_large"; size: number; mtime: number };
 
+export type GitState = "modified" | "added" | "untracked" | "deleted" | "renamed" | "conflict";
+export interface GitStatus {
+  repo: string | null;
+  files: Record<string, GitState>;
+}
+export interface Hunk {
+  start: number;
+  end: number;
+  kind: "added" | "modified" | "deleted";
+}
+export interface SearchMatch {
+  path: string;
+  line: number;
+  col: number;
+  len: number;
+  text: string;
+}
+export interface SearchResults {
+  matches: SearchMatch[];
+  truncated: boolean;
+  cancelled: boolean;
+}
+
 export const api = {
   resolve: (path: string) => invoke<{ root: string; file: string | null }>("resolve", { path }),
   listDir: (path: string) => invoke<Entry[]>("list_dir", { path }),
@@ -21,6 +44,9 @@ export const api = {
   takeInitialPath: () => invoke<string | null>("take_initial_path"),
   markUsed: () => invoke<void>("mark_used"),
   dismiss: () => invoke<void>("dismiss"),
+  gitStatus: (root: string) => invoke<GitStatus>("git_status", { root }),
+  gitDiff: (path: string) => invoke<Hunk[]>("git_diff", { path }),
+  search: (root: string, query: string) => invoke<SearchResults>("search", { root, query }),
 };
 
 export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);

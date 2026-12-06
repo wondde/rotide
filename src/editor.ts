@@ -1,6 +1,8 @@
-import { Annotation, Compartment, EditorState, Transaction, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorSelection, EditorState, RangeSet, StateEffect, StateField, Transaction, type Extension } from "@codemirror/state";
 import {
   EditorView,
+  GutterMarker,
+  gutter,
   drawSelection,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -20,6 +22,7 @@ import {
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from "@codemirror/search";
 import { classHighlighter } from "@lezer/highlight";
 import { languageFor } from "./lang";
+import type { Hunk } from "./fs";
 
 export interface Editor {
   view: EditorView;
@@ -30,11 +33,39 @@ export interface Editor {
   setEditable(on: boolean): void;
   toggleWrap(): boolean;
   find(): void;
+  /** Show which lines differ from git HEAD. */
+  setGitHunks(hunks: Hunk[]): void;
+  /** Select a range on a 1-based line and scroll it to the middle of the view. */
+  goto(line: number, col: number, len: number): void;
   text(): string;
 }
 
 /** Marks document changes that came from disk rather than from the user. */
 const external = Annotation.define<boolean>();
+
+class GitMarker extends GutterMarker {
+  constructor(readonly kind: Hunk["kind"]) {
+    super();
+    this.elementClass = `cm-git-${kind}`;
+  }
+  eq(other: GitMarker) {
+    return other.kind === this.kind;
+  }
+}
+const gitMarkers = { added: new GitMarker("added"), modified: new GitMarker("modified"), deleted: new GitMarker("deleted") };
+
+const setGit = StateEffect.define<RangeSet<GutterMarker>>();
+const gitField = StateField.define<RangeSet<GutterMarker>>({
+  create: () => RangeSet.empty,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setGit)) return e.value;
+    return value.map(tr.changes);
+  },
+});
+const gitGutter: Extension = [
+  gitField,
+  gutter({ class: "cm-git-gutter", markers: (v) => v.state.field(gitField) }),
+];
 
 export function createEditor(parent: HTMLElement, onChange: () => void): Editor {
   const language = new Compartment();
@@ -50,6 +81,7 @@ export function createEditor(parent: HTMLElement, onChange: () => void): Editor 
   ];
 
   const base: Extension = [
+    gitGutter,
     lineNumbers(),
     foldGutter({ openText: "⌄", closedText: "›" }),
     highlightSpecialChars(),
@@ -112,6 +144,26 @@ export function createEditor(parent: HTMLElement, onChange: () => void): Editor 
     },
     find() {
       openSearchPanel(view);
+    },
+    setGitHunks(hunks) {
+      const doc = view.state.doc;
+      const ranges = [];
+      for (const h of hunks) {
+        for (let n = h.start; n <= Math.min(h.end, doc.lines); n++) {
+          ranges.push(gitMarkers[h.kind].range(doc.line(n).from));
+        }
+      }
+      view.dispatch({ effects: setGit.of(RangeSet.of(ranges, true)) });
+    },
+    goto(line, col, len) {
+      const doc = view.state.doc;
+      const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
+      const from = Math.min(l.from + col, l.to);
+      const to = Math.min(from + len, l.to);
+      view.dispatch({
+        selection: EditorSelection.single(from, to),
+        effects: EditorView.scrollIntoView(from, { y: "center" }),
+      });
     },
     text: () => view.state.doc.toString(),
   };
