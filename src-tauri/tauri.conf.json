@@ -1,0 +1,64 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "rotide",
+  "version": "0.1.0",
+  "identifier": "dev.rotide.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "rotide",
+        "width": 1100,
+        "height": 760,
+        "minWidth": 420,
+        "minHeight": 300,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": { "enable": true, "scope": ["**"] }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.png"],
+    "category": "DeveloperTool",
+    "macOS": { "minimumSystemVersion": "11.0" },
+    "fileAssociations": [
+      {
+        "name": "Text and Code",
+        "ext": ["md", "markdown", "txt", "log", "json", "yaml", "yml", "toml"],
+        "contentTypes": [
+          "public.text",
+          "public.plain-text",
+          "public.source-code",
+          "public.script",
+          "public.json",
+          "public.xml",
+          "net.daringfireball.markdown",
+          "public.data"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Folder",
+        "ext": [],
+        "contentTypes": ["public.folder"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
+  }
+}

@@ -1,0 +1,469 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { createEditor } from "./editor";
+import { api, basename, dirname, formatSize } from "./fs";
+import { isMarkdown, languageFor, mediaKind } from "./lang";
+import { renderMarkdown } from "./markdown";
+import { Palette } from "./palette";
+import { Tree } from "./tree";
+
+type Mode = "welcome" | "code" | "markdown" | "media" | "message";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const app = $("app");
+const win = getCurrentWindow();
+
+const state = {
+  file: "",
+  mode: "welcome" as Mode,
+  /** The file is text and can be edited. */
+  isText: false,
+  editing: false,
+  dirty: false,
+  mtime: 0,
+  /** Disk changed while there were unsaved edits; warned once. */
+  conflictWarned: false,
+};
+
+const editor = createEditor($("editor"), () => {
+  if (!state.dirty) {
+    state.dirty = true;
+    updateStatus();
+  }
+});
+const tree = new Tree($("tree"), $("sidebar"), (p) => void openFile(p));
+const palette = new Palette(
+  $("palette"),
+  $<HTMLInputElement>("palette-input"),
+  (p) => void openFile(p).then(() => tree.reveal(p)),
+  () => focusContent(),
+);
+
+// ---------- view switching ----------
+
+function setMode(mode: Mode) {
+  state.mode = mode;
+  app.dataset.mode = mode;
+}
+
+function focusContent() {
+  if (state.mode === "code") editor.view.focus();
+  else if (state.mode === "markdown") $("markdown").focus();
+  else $("sidebar").focus();
+}
+
+function updateStatus() {
+  const rel = state.file && tree.root && state.file.startsWith(tree.root + "/") ? state.file.slice(tree.root.length + 1) : state.file ? basename(state.file) : "";
+  const crumbs = $("crumbs");
+  crumbs.replaceChildren();
+  if (tree.root) {
+    const root = document.createElement("b");
+    root.textContent = basename(tree.root) || "/";
+    root.dataset.tauriDragRegion = "";
+    crumbs.append(root);
+  }
+  if (rel) {
+    const parts = rel.split("/");
+    parts.forEach((part, i) => {
+      const sep = document.createElement("span");
+      sep.className = "sep";
+      sep.textContent = "/";
+      const span = document.createElement("span");
+      span.textContent = part;
+      if (i === parts.length - 1) span.className = "leaf";
+      sep.dataset.tauriDragRegion = "";
+      span.dataset.tauriDragRegion = "";
+      crumbs.append(sep, span);
+    });
+  }
+  $("dirty").style.visibility = state.dirty ? "visible" : "hidden";
+  const lang = !state.isText ? "" : isMarkdown(state.file) ? "Markdown" : languageFor(state.file)?.name ?? "Plain Text";
+  $("lang").textContent = state.mode === "code" ? `${lang} · ${editor.view.state.doc.lines}줄` : lang;
+  const toggle = $("mode-toggle");
+  toggle.hidden = !state.isText;
+  toggle.textContent = state.editing ? "완료" : "편집";
+  toggle.classList.toggle("on", state.editing);
+  app.classList.toggle("editing", state.editing);
+  void win.setTitle(state.file ? basename(state.file) : tree.root ? basename(tree.root) : "rotide");
+}
+
+let toastTimer = 0;
+function toast(text: string) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+// ---------- opening things ----------
+
+/** Open a file or folder path coming from outside (CLI, Finder, drop, dialog, recent). */
+async function openTarget(path: string) {
+  let resolved;
+  try {
+    resolved = await api.resolve(path);
+  } catch (e) {
+    toast(String(e));
+    return;
+  }
+  if (!(await confirmLeave())) return;
+  void api.markUsed();
+  app.classList.remove("no-root");
+  rememberRecent(resolved.file ?? resolved.root);
+  if (resolved.root !== tree.root) await tree.setRoot(resolved.root);
+  if (resolved.file) {
+    await openFile(resolved.file, true);
+    await tree.reveal(resolved.file);
+  } else {
+    // A folder: show its README if it has one, like GitHub does.
+    const entries = await api.listDir(resolved.root).catch(() => []);
+    const readme = entries.find((e) => !e.is_dir && /^readme(\.(md|markdown|txt))?$/i.test(e.name));
+    if (readme) {
+      await openFile(readme.path, true);
+      tree.selected = readme.path;
+      await tree.reveal(readme.path);
+    } else {
+      showMessage(`${basename(resolved.root)}`, "왼쪽에서 파일을 고르거나 ⌘P로 찾아보세요.");
+    }
+    $("sidebar").focus();
+  }
+}
+
+/** Ask what to do with unsaved edits. Returns false only if leaving should be cancelled. */
+async function confirmLeave(): Promise<boolean> {
+  if (!state.dirty) return true;
+  const save = await ask(`${basename(state.file)}에 저장하지 않은 변경 사항이 있어요.`, {
+    title: "rotide",
+    kind: "warning",
+    okLabel: "저장",
+    cancelLabel: "버리기",
+  });
+  if (save) return saveFile();
+  state.dirty = false;
+  return true;
+}
+
+async function openFile(path: string, skipConfirm = false) {
+  if (path === state.file && !skipConfirm) return;
+  if (!skipConfirm && !(await confirmLeave())) {
+    tree.selected = state.file;
+    await tree.reveal(state.file);
+    return;
+  }
+  state.file = path;
+  state.dirty = false;
+  state.editing = false;
+  state.conflictWarned = false;
+  state.isText = false;
+  editor.setEditable(false);
+
+  const media = mediaKind(path);
+  if (media) {
+    showMedia(path, media);
+    state.mtime = await api.mtime(path).catch(() => 0);
+    updateStatus();
+    return;
+  }
+
+  let data;
+  try {
+    data = await api.readFile(path);
+  } catch (e) {
+    if (state.file === path) showMessage("열 수 없어요", String(e));
+    return;
+  }
+  if (state.file !== path) return; // user already moved on
+  state.mtime = data.mtime;
+
+  if (data.kind === "text") {
+    state.isText = true;
+    const md = isMarkdown(path);
+    await editor.load(path, data.text, { wrap: md || /\.(txt|log)$/i.test(path) || !languageFor(path) });
+    if (md) {
+      await showMarkdown(data.text);
+    } else {
+      setMode("code");
+    }
+  } else if (data.kind === "binary") {
+    showMessage("미리 볼 수 없는 파일이에요", `바이너리 파일 · ${formatSize(data.size)}`, true);
+  } else {
+    showMessage("파일이 너무 커요", `${formatSize(data.size)} · 50 MB 이하의 텍스트만 열어요`, true);
+  }
+  updateStatus();
+}
+
+async function showMarkdown(text: string) {
+  const article = $("markdown");
+  const top = state.mode === "markdown" ? article.scrollTop : 0;
+  await renderMarkdown(article, text, dirname(state.file));
+  setMode("markdown");
+  article.scrollTop = top;
+}
+
+function showMedia(path: string, kind: NonNullable<ReturnType<typeof mediaKind>>) {
+  const box = $("media");
+  const src = convertFileSrc(path);
+  const el =
+    kind === "image"
+      ? Object.assign(document.createElement("img"), { src })
+      : kind === "pdf"
+        ? Object.assign(document.createElement("iframe"), { src })
+        : Object.assign(document.createElement(kind), { src, controls: true });
+  box.replaceChildren(el);
+  setMode("media");
+}
+
+function showMessage(title: string, detail: string, withActions = false) {
+  const box = $("message");
+  box.replaceChildren();
+  const h = document.createElement("h2");
+  h.textContent = title;
+  const p = document.createElement("p");
+  p.textContent = detail;
+  box.append(h, p);
+  if (withActions && state.file) {
+    const file = state.file;
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const openBtn = Object.assign(document.createElement("button"), { textContent: "기본 앱으로 열기" });
+    openBtn.onclick = () => void openPath(file);
+    const reveal = Object.assign(document.createElement("button"), { textContent: "Finder에서 보기" });
+    reveal.onclick = () => void revealItemInDir(file);
+    actions.append(openBtn, reveal);
+    box.append(actions);
+  }
+  setMode("message");
+  updateStatus();
+}
+
+function showWelcome() {
+  Object.assign(state, { file: "", isText: false, editing: false, dirty: false, mtime: 0 });
+  tree.clear();
+  app.classList.add("no-root");
+  void editor.load("", "", { wrap: false });
+  renderRecent();
+  setMode("welcome");
+  updateStatus();
+}
+
+// ---------- editing ----------
+
+async function saveFile(): Promise<boolean> {
+  if (!state.isText || !state.file) return false;
+  try {
+    state.mtime = await api.writeFile(state.file, editor.text());
+    state.dirty = false;
+    state.conflictWarned = false;
+    updateStatus();
+    toast("저장했어요");
+    return true;
+  } catch (e) {
+    toast(`저장 실패: ${e}`);
+    return false;
+  }
+}
+
+async function setEditing(on: boolean) {
+  if (!state.isText || on === state.editing) return;
+  if (!on && state.dirty) {
+    const save = await ask("변경 사항을 저장할까요?", { title: "rotide", okLabel: "저장", cancelLabel: "버리기" });
+    if (save) {
+      if (!(await saveFile())) return;
+    } else {
+      const data = await api.readFile(state.file);
+      if (data.kind === "text") editor.reload(data.text);
+      state.dirty = false;
+    }
+  }
+  state.editing = on;
+  editor.setEditable(on);
+  if (isMarkdown(state.file)) {
+    if (on) setMode("code");
+    else await showMarkdown(editor.text());
+  }
+  updateStatus();
+  focusContent();
+}
+
+/** Re-read the file if something else (an agent, git, another editor) changed it. */
+async function checkDisk() {
+  const file = state.file;
+  if (!file || document.hidden) return;
+  const mtime = await api.mtime(file).catch(() => 0);
+  if (!mtime || mtime === state.mtime || file !== state.file) return;
+  if (state.dirty) {
+    if (!state.conflictWarned) toast("다른 곳에서 이 파일이 바뀌었어요 (저장하면 덮어써요)");
+    state.conflictWarned = true;
+    return;
+  }
+  state.mtime = mtime;
+  if (!state.isText) {
+    const kind = mediaKind(file);
+    if (kind) showMedia(file, kind);
+    return;
+  }
+  const data = await api.readFile(file).catch(() => null);
+  if (data?.kind !== "text" || file !== state.file || state.dirty) return;
+  editor.reload(data.text);
+  if (state.mode === "markdown") await showMarkdown(data.text);
+  updateStatus();
+}
+
+// ---------- recent ----------
+
+const RECENT_KEY = "rotide.recent";
+const recent = (): string[] => JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+
+function rememberRecent(path: string) {
+  localStorage.setItem(RECENT_KEY, JSON.stringify([path, ...recent().filter((p) => p !== path)].slice(0, 8)));
+}
+
+function renderRecent() {
+  const ul = $("recent");
+  ul.replaceChildren(
+    ...recent().map((p) => {
+      const li = document.createElement("li");
+      const name = Object.assign(document.createElement("span"), { textContent: basename(p), className: "name" });
+      const dir = Object.assign(document.createElement("span"), {
+        textContent: dirname(p).replace(/^\/Users\/[^/]+/, "~"),
+        className: "dir",
+      });
+      li.append(name, dir);
+      li.onclick = () => void openTarget(p);
+      return li;
+    }),
+  );
+}
+
+// ---------- preferences ----------
+
+const FONT_KEY = "rotide.fontSize";
+function setFontSize(px: number) {
+  px = Math.max(10, Math.min(24, px));
+  document.documentElement.style.setProperty("--font-size", `${px}px`);
+  localStorage.setItem(FONT_KEY, String(px));
+  editor.view.requestMeasure();
+}
+const fontSize = () => Number(localStorage.getItem(FONT_KEY) ?? 13);
+
+const SIDEBAR_KEY = "rotide.sidebar";
+function setSidebarWidth(px: number) {
+  px = Math.max(140, Math.min(600, px));
+  document.documentElement.style.setProperty("--sidebar", `${px}px`);
+  localStorage.setItem(SIDEBAR_KEY, String(px));
+}
+
+// ---------- input ----------
+
+window.addEventListener("keydown", async (e) => {
+  if (e.defaultPrevented || palette.isOpen) return;
+  const cmd = e.metaKey || e.ctrlKey;
+  const k = e.key.toLowerCase();
+
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (state.editing) await setEditing(false);
+    else if (state.mode === "code" && isMarkdown(state.file)) await showMarkdown(editor.text());
+    else if (await confirmLeave()) await api.dismiss();
+    return;
+  }
+  if (!cmd) {
+    if (e.altKey && e.code === "KeyZ") {
+      e.preventDefault();
+      toast(editor.toggleWrap() ? "줄 바꿈 켬" : "줄 바꿈 끔");
+    }
+    return;
+  }
+
+  const handled = () => e.preventDefault();
+  if (k === "p" && !e.shiftKey) (handled(), palette.open(tree.root));
+  else if (k === "o") {
+    handled();
+    const picked = await openDialog({ directory: e.shiftKey, multiple: false });
+    if (typeof picked === "string") await openTarget(picked);
+  } else if (k === "e") (handled(), void setEditing(!state.editing));
+  else if (k === "s") {
+    handled();
+    if (state.dirty) await saveFile();
+  } else if (k === "f" && state.isText) {
+    handled();
+    if (state.mode === "markdown") setMode("code");
+    editor.find();
+  } else if (k === "b") (handled(), app.classList.toggle("sidebar-hidden"));
+  else if (k === "=" || k === "+") (handled(), setFontSize(fontSize() + 1));
+  else if (k === "-") (handled(), setFontSize(fontSize() - 1));
+  else if (k === "0") (handled(), setFontSize(13));
+  else if (k === "r") (handled(), (state.mtime = 0), void checkDisk(), void tree.refresh());
+  else if (k === "w") (handled(), (await confirmLeave()) && (await api.dismiss()));
+});
+
+// Links in rendered markdown: local files open in rotide, web links in the browser.
+$("markdown").addEventListener("click", (e) => {
+  const a = (e.target as HTMLElement).closest("a");
+  if (!a) return;
+  e.preventDefault();
+  const href = a.getAttribute("href") ?? "";
+  if (a.dataset.external) void openUrl(a.dataset.external);
+  else if (a.dataset.local) {
+    const target = a.dataset.local;
+    if (target.startsWith(tree.root + "/")) void openFile(target).then(() => tree.reveal(target));
+    else void openTarget(target);
+  } else if (href.startsWith("#")) {
+    document.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ behavior: "smooth" });
+  }
+});
+
+$("mode-toggle").addEventListener("click", () => void setEditing(!state.editing));
+
+// Sidebar resizing.
+$("resizer").addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  const move = (ev: MouseEvent) => setSidebarWidth(ev.clientX);
+  const up = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    app.classList.remove("resizing");
+  };
+  app.classList.add("resizing");
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+});
+
+// ---------- startup ----------
+
+async function init() {
+  setFontSize(fontSize());
+  setSidebarWidth(Number(localStorage.getItem(SIDEBAR_KEY) ?? 240));
+  $("markdown").tabIndex = -1;
+
+  // Listen before asking for the initial path so an open request can't slip between the two.
+  // The event is only a nudge: whoever takes the pending path first opens it, so it opens once.
+  const takePending = async () => {
+    const path = await api.takeInitialPath();
+    if (path) await openTarget(path);
+  };
+  const self = getCurrentWebviewWindow();
+  await self.listen("open-path", () => void takePending());
+  await self.listen("reset", () => showWelcome());
+  await getCurrentWebview().onDragDropEvent((e) => {
+    app.classList.toggle("dragging", e.payload.type === "enter" || e.payload.type === "over");
+    if (e.payload.type === "drop" && e.payload.paths[0]) void openTarget(e.payload.paths[0]);
+  });
+  await win.onFocusChanged(({ payload: focused }) => {
+    if (focused) {
+      void tree.refresh();
+      void checkDisk();
+    }
+  });
+  setInterval(() => void checkDisk(), 1000);
+
+  showWelcome();
+  await takePending();
+}
+
+void init();

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>rotide</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app" class="no-root">
+      <header id="titlebar" data-tauri-drag-region>
+        <div id="crumbs" data-tauri-drag-region></div>
+        <div id="status" data-tauri-drag-region>
+          <span id="dirty" title="저장하지 않은 변경 사항">●</span>
+          <span id="lang"></span>
+          <button id="mode-toggle" title="⌘E"></button>
+        </div>
+      </header>
+      <aside id="sidebar" tabindex="0"><div id="tree"></div></aside>
+      <div id="resizer"></div>
+      <main id="view">
+        <div id="editor"></div>
+        <article id="markdown"></article>
+        <div id="media"></div>
+        <div id="message"></div>
+        <div id="welcome">
+          <div class="logo">rotide</div>
+          <p>파일이나 폴더를 여기로 끌어다 놓으세요</p>
+          <p class="keys"><kbd>⌘O</kbd> 파일 열기 · <kbd>⇧⌘O</kbd> 폴더 열기</p>
+          <ul id="recent"></ul>
+        </div>
+      </main>
+      <div id="toast"></div>
+      <div id="palette" hidden>
+        <input id="palette-input" placeholder="파일 이름으로 찾기" spellcheck="false" autocomplete="off" />
+        <ul id="palette-list"></ul>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

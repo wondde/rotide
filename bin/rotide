@@ -1,0 +1,12 @@
+#!/bin/sh
+# rotide [path]  — open a file or folder in rotide (default: current folder)
+target="${1:-.}"
+if [ ! -e "$target" ]; then
+  echo "rotide: no such file or directory: $target" >&2
+  exit 1
+fi
+case "$target" in
+  /*) abs="$target" ;;
+  *) abs="$PWD/$target" ;;
+esac
+exec open -a rotide "$abs"
