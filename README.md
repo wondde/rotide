@@ -7,7 +7,7 @@
 | 어디서 | 어떻게 |
 | --- | --- |
 | 터미널 | `rotide .` · `rotide src/main.ts` |
-| Finder | 파일·폴더 우클릭 → 다음으로 열기 → rotide |
+| Finder | 파일·폴더 선택 후 `⌥⌘R`, 또는 우클릭 → rotide로 열기 |
 | 아무 데서나 | 창으로 파일·폴더를 끌어다 놓기 |
 
 파일을 열면 그 파일이 들어 있는 폴더가 왼쪽에 펼쳐져요. ↑↓로 옆 파일들을 바로바로 넘겨볼 수 있어요. 폴더를 열면 README가 있으면 그걸 먼저 보여줘요.
@@ -31,7 +31,7 @@
 ./scripts/install.sh
 ```
 
-`/Applications/rotide.app`을 설치하고 `~/.local/bin/rotide` 명령을 연결해요. Rust, Node가 필요해요.
+`/Applications/rotide.app`을 설치하고 `~/.local/bin/rotide` 명령과 Finder 빠른 동작(`⌥⌘R`)을 연결해요. 단축키는 시스템 설정 → 키보드 → 키보드 단축키 → 서비스에서 바꿀 수 있어요. Rust, Node가 필요해요.
 
 ## 개발
 
