@@ -35,7 +35,7 @@ export interface Editor {
   find(): void;
   /** Show which lines differ from git HEAD. */
   setGitHunks(hunks: Hunk[]): void;
-  /** Select a range on a 1-based line and scroll it to the middle of the view. */
+  /** Select `len` characters at character column `col` of a 1-based line and center it. */
   goto(line: number, col: number, len: number): void;
   text(): string;
 }
@@ -158,8 +158,10 @@ export function createEditor(parent: HTMLElement, onChange: () => void): Editor 
     goto(line, col, len) {
       const doc = view.state.doc;
       const l = doc.line(Math.max(1, Math.min(line, doc.lines)));
-      const from = Math.min(l.from + col, l.to);
-      const to = Math.min(from + len, l.to);
+      // Columns count characters; CodeMirror offsets count UTF-16 units (emoji are 2).
+      const chars = [...l.text];
+      const from = l.from + chars.slice(0, col).join("").length;
+      const to = from + chars.slice(col, col + len).join("").length;
       view.dispatch({
         selection: EditorSelection.single(from, to),
         effects: EditorView.scrollIntoView(from, { y: "center" }),

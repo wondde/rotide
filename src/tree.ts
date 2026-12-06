@@ -147,7 +147,8 @@ export class Tree {
   }
 
   private onKey(e: KeyboardEvent) {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    // Ignore keys typed into inputs inside the sidebar (the search box).
+    if (e.target !== this.focusEl || e.metaKey || e.ctrlKey || e.altKey) return;
     const i = this.rows.findIndex((r) => r.entry.path === this.selected);
     const cur = this.rows[i]?.entry;
     const go = (j: number) => {

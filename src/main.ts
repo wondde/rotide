@@ -9,6 +9,7 @@ import { api, basename, dirname, formatSize, type GitState } from "./fs";
 import { isMarkdown, languageFor, mediaKind } from "./lang";
 import { renderMarkdown } from "./markdown";
 import { Palette } from "./palette";
+import { SearchPanel, type Hit } from "./search";
 import { Tree } from "./tree";
 
 type Mode = "welcome" | "code" | "markdown" | "media" | "message";
@@ -53,6 +54,37 @@ const palette = new Palette(
   (p) => void openFile(p).then(() => tree.reveal(p)),
   () => focusContent(),
 );
+
+const searchEl = $("search");
+const search = new SearchPanel(
+  searchEl,
+  searchEl.querySelector("input")!,
+  (hit, commit) => void goToHit(hit, commit),
+  () => {
+    app.classList.remove("searching");
+    $("sidebar").focus();
+  },
+);
+
+/** Show a search result: open the file, switch markdown to source, select the match. */
+async function goToHit(hit: Hit, commit: boolean) {
+  if (hit.path !== state.file) await openFile(hit.path);
+  if (hit.path !== state.file) return; // opening was cancelled or failed
+  if (!state.isText) return;
+  if (state.mode === "markdown") setMode("code");
+  editor.goto(hit.line, hit.col, hit.len);
+  void tree.reveal(hit.path);
+  if (commit) editor.view.focus();
+}
+
+function openSearch() {
+  if (!tree.root) return;
+  app.classList.remove("sidebar-hidden");
+  app.classList.add("searching");
+  // Seed the query with the current selection, like most editors.
+  const sel = state.mode === "code" ? editor.view.state.sliceDoc(editor.view.state.selection.main.from, editor.view.state.selection.main.to) : "";
+  search.open(tree.root, sel.includes("\n") ? "" : sel);
+}
 
 // ---------- view switching ----------
 
@@ -452,6 +484,7 @@ window.addEventListener("keydown", async (e) => {
     e.preventDefault();
     if (state.editing) await setEditing(false);
     else if (state.mode === "code" && isMarkdown(state.file)) await showMarkdown(editor.text());
+    else if (search.isOpen) search.close();
     else if (await confirmLeave()) await api.dismiss();
     return;
   }
@@ -474,6 +507,9 @@ window.addEventListener("keydown", async (e) => {
   else if (k === "s") {
     handled();
     if (state.dirty) await saveFile();
+  } else if (k === "f" && e.shiftKey) {
+    handled();
+    openSearch();
   } else if (k === "f" && state.isText) {
     handled();
     if (state.mode === "markdown") setMode("code");

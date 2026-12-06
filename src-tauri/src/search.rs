@@ -18,9 +18,11 @@ pub struct Match {
     path: String,
     /// 1-based line number.
     line: u32,
-    /// Character offset of the match within `text`, and its length in characters.
+    /// Character offset of the match within the full line, and its length in characters.
     col: u32,
     len: u32,
+    /// Character offset of the match within `text` (which may be cut from a long line).
+    text_col: u32,
     /// The matching line, trimmed around the match if very long.
     text: String,
 }
@@ -80,8 +82,9 @@ pub async fn search(root: String, query: String) -> Results {
             results.matches.push(Match {
                 path: rel.clone(),
                 line: i as u32 + 1,
-                col: (col - start) as u32,
+                col: col as u32,
                 len: len as u32,
+                text_col: (col - start) as u32,
                 text: chars[start..end].iter().collect(),
             });
             if results.matches.len() >= MAX_MATCHES {

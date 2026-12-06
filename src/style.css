@@ -186,6 +186,32 @@ kbd {
 #git.git-added, #git.git-untracked { color: var(--git-add); }
 #git.git-conflict, #git.git-deleted { color: var(--git-del); }
 
+/* folder search */
+#app.searching #tree { display: none; }
+#search { padding: 4px 8px; }
+#search[hidden] { display: none; }
+#search input {
+  width: 100%;
+  font: 13px var(--sans);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+  outline: none;
+}
+#search input:focus { border-color: var(--accent); }
+#search .meta { color: var(--fg-dim); font-size: 11px; padding: 6px 4px 4px; }
+#search .file { display: flex; gap: 6px; align-items: baseline; padding: 8px 4px 2px; white-space: nowrap; overflow: hidden; }
+#search .file .name { font-weight: 600; }
+#search .file .dir { color: var(--fg-faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+#search .hit { display: flex; gap: 8px; padding: 2px 6px; border-radius: 5px; white-space: nowrap; overflow: hidden; font-family: var(--mono); font-size: 12px; }
+#search .hit:hover { background: var(--bg-hover); }
+#search .hit.active { background: var(--bg-select); }
+#search .hit .ln { color: var(--fg-faint); min-width: 2.5em; text-align: right; flex: none; }
+#search .hit .text { overflow: hidden; text-overflow: ellipsis; }
+#search mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
+
 /* ---------- main view ---------- */
 
 #view { position: relative; overflow: hidden; min-width: 0; }

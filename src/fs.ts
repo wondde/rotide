@@ -26,6 +26,7 @@ export interface SearchMatch {
   line: number;
   col: number;
   len: number;
+  text_col: number;
   text: string;
 }
 export interface SearchResults {

@@ -24,7 +24,14 @@
           <button id="theme-toggle"></button>
         </div>
       </header>
-      <aside id="sidebar" tabindex="0"><div id="tree"></div></aside>
+      <aside id="sidebar" tabindex="0">
+        <div id="tree"></div>
+        <div id="search" hidden>
+          <input placeholder="폴더 전체에서 찾기" spellcheck="false" autocomplete="off" />
+          <div class="meta"></div>
+          <div class="results"></div>
+        </div>
+      </aside>
       <div id="resizer"></div>
       <main id="view">
         <div id="editor"></div>
