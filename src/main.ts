@@ -342,6 +342,36 @@ function renderRecent() {
 
 // ---------- preferences ----------
 
+type Theme = "system" | "dark" | "light";
+const THEME_KEY = "rotide.theme";
+const THEMES: Theme[] = ["system", "dark", "light"];
+const THEME_LABEL: Record<Theme, [string, string]> = {
+  system: ["◐", "시스템 설정 따라가기"],
+  dark: ["☾", "다크"],
+  light: ["☀", "라이트"],
+};
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const theme = (): Theme => (localStorage.getItem(THEME_KEY) as Theme) ?? "system";
+
+function applyTheme() {
+  const t = theme();
+  const dark = t === "dark" || (t === "system" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  // Native chrome (traffic lights, dialogs) follows too; null hands it back to the system.
+  void win.setTheme(t === "system" ? null : t).catch(() => {});
+  const [icon, label] = THEME_LABEL[t];
+  const btn = $("theme-toggle");
+  btn.textContent = icon;
+  btn.title = `테마: ${label} (⇧⌘L)`;
+}
+
+function cycleTheme() {
+  const next = THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
+  localStorage.setItem(THEME_KEY, next);
+  applyTheme();
+  toast(`테마: ${THEME_LABEL[next][1]}`);
+}
+
 const FONT_KEY = "rotide.fontSize";
 function setFontSize(px: number) {
   px = Math.max(10, Math.min(24, px));
@@ -381,7 +411,8 @@ window.addEventListener("keydown", async (e) => {
   }
 
   const handled = () => e.preventDefault();
-  if (k === "p" && !e.shiftKey) (handled(), palette.open(tree.root));
+  if (k === "l" && e.shiftKey) (handled(), cycleTheme());
+  else if (k === "p" && !e.shiftKey) (handled(), palette.open(tree.root));
   else if (k === "o") {
     handled();
     const picked = await openDialog({ directory: e.shiftKey, multiple: false });
@@ -419,6 +450,10 @@ $("markdown").addEventListener("click", (e) => {
 });
 
 $("mode-toggle").addEventListener("click", () => void setEditing(!state.editing));
+$("theme-toggle").addEventListener("click", cycleTheme);
+systemDark.addEventListener("change", applyTheme);
+// Other windows share localStorage; keep them in sync when the theme changes there.
+window.addEventListener("storage", (e) => e.key === THEME_KEY && applyTheme());
 
 // Sidebar resizing.
 $("resizer").addEventListener("mousedown", (e) => {
@@ -437,6 +472,7 @@ $("resizer").addEventListener("mousedown", (e) => {
 // ---------- startup ----------
 
 async function init() {
+  applyTheme();
   setFontSize(fontSize());
   setSidebarWidth(Number(localStorage.getItem(SIDEBAR_KEY) ?? 240));
   $("markdown").tabIndex = -1;

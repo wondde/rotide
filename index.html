@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>rotide</title>
+    <script>
+      // Set the theme before first paint so dark mode never flashes white.
+      const t = localStorage.getItem("rotide.theme") ?? "system";
+      document.documentElement.dataset.theme =
+        t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+    </script>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -14,6 +20,7 @@
           <span id="dirty" title="저장하지 않은 변경 사항">●</span>
           <span id="lang"></span>
           <button id="mode-toggle" title="⌘E"></button>
+          <button id="theme-toggle"></button>
         </div>
       </header>
       <aside id="sidebar" tabindex="0"><div id="tree"></div></aside>
