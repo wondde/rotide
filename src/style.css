@@ -101,13 +101,16 @@ kbd {
 #app {
   display: grid;
   grid-template-columns: var(--sidebar) 0 1fr;
-  grid-template-rows: 38px 1fr;
+  grid-template-rows: 38px 1fr auto;
   height: 100vh;
 }
 #app.no-root, #app.sidebar-hidden { grid-template-columns: 0 0 1fr; }
 #app.no-root #sidebar, #app.sidebar-hidden #sidebar,
 #app.no-root #resizer, #app.sidebar-hidden #resizer { display: none; }
 #app.resizing { cursor: col-resize; }
+#app.resizing-v { cursor: row-resize; }
+#sidebar, #resizer { grid-row: 2 / 4; }
+#view { grid-column: 3; grid-row: 2; }
 #app.dragging #view { outline: 2px dashed var(--accent); outline-offset: -8px; }
 
 /* ---------- title bar ---------- */
@@ -212,6 +215,24 @@ kbd {
 #search .hit .text { overflow: hidden; text-overflow: ellipsis; }
 #search mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: inherit; border-radius: 2px; }
 
+/* terminal panel */
+#terminal {
+  grid-column: 3;
+  grid-row: 3;
+  position: relative;
+  height: var(--term-h, 240px);
+  background: var(--bg-side);
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+#terminal[hidden] { display: none; }
+#terminal-resizer { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; z-index: 2; }
+#terminal-host { position: absolute; inset: 6px 4px 4px 12px; }
+#terminal-host .xterm { height: 100%; }
+#terminal-host .xterm-viewport { background: transparent !important; }
+#terminal-host .xterm-viewport::-webkit-scrollbar { width: 8px; }
+#terminal-host .xterm-viewport::-webkit-scrollbar-thumb { background: var(--bg-select); border-radius: 4px; }
+
 /* ---------- main view ---------- */
 
 #view { position: relative; overflow: hidden; min-width: 0; }
@@ -228,6 +249,9 @@ kbd {
 #editor .cm-scroller { font-family: var(--mono); line-height: 1.6; user-select: text; }
 #editor .cm-content { padding: 14px 0 40vh; caret-color: var(--accent); }
 #app:not(.editing) #editor .cm-cursor { display: none !important; }
+/* CodeMirror draws its own cursor (black by default), so color it explicitly for dark mode. */
+#editor .cm-cursor, #editor .cm-dropCursor { border-left: 2px solid var(--accent); margin-left: -1px; }
+#editor .cm-fat-cursor { background: color-mix(in srgb, var(--accent) 60%, transparent); }
 #editor .cm-git-gutter { width: 4px; }
 #editor .cm-git-gutter .cm-gutterElement { margin: 0; }
 #editor .cm-git-added { background: var(--git-add); }

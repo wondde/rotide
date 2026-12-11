@@ -10,6 +10,7 @@ import { isMarkdown, languageFor, mediaKind } from "./lang";
 import { renderMarkdown } from "./markdown";
 import { Palette } from "./palette";
 import { SearchPanel, type Hit } from "./search";
+import { TerminalPanel } from "./terminal";
 import { Tree } from "./tree";
 
 type Mode = "welcome" | "code" | "markdown" | "media" | "message";
@@ -84,6 +85,17 @@ function openSearch() {
   // Seed the query with the current selection, like most editors.
   const sel = state.mode === "code" ? editor.view.state.sliceDoc(editor.view.state.selection.main.from, editor.view.state.selection.main.to) : "";
   search.open(tree.root, sel.includes("\n") ? "" : sel);
+}
+
+const terminal = new TerminalPanel($("terminal"), $("terminal-host"));
+
+/** ⌃`: open the terminal, focus it if it's open elsewhere, or hide it if it has focus. */
+function toggleTerminal() {
+  if (!terminal.isOpen || !terminal.hasFocus()) void terminal.open(tree.root);
+  else {
+    terminal.hide();
+    focusContent();
+  }
 }
 
 // ---------- view switching ----------
@@ -301,6 +313,7 @@ function showWelcome() {
   renderRecent();
   setMode("welcome");
   updateStatus();
+  terminal.kill();
 }
 
 // ---------- editing ----------
@@ -448,6 +461,7 @@ function applyTheme() {
   const btn = $("theme-toggle");
   btn.textContent = icon;
   btn.title = `테마: ${label} (⇧⌘L)`;
+  terminal.applyTheme();
 }
 
 function cycleTheme() {
@@ -463,6 +477,7 @@ function setFontSize(px: number) {
   document.documentElement.style.setProperty("--font-size", `${px}px`);
   localStorage.setItem(FONT_KEY, String(px));
   editor.view.requestMeasure();
+  terminal.setFontSize(px);
 }
 const fontSize = () => Number(localStorage.getItem(FONT_KEY) ?? 13);
 
@@ -477,8 +492,25 @@ function setSidebarWidth(px: number) {
 
 window.addEventListener("keydown", async (e) => {
   if (e.defaultPrevented || palette.isOpen) return;
-  const cmd = e.metaKey || e.ctrlKey;
+  // ⌘ only: ⌃ combos stay free for the shell (⌃C, ⌃R, …) and the editor.
+  const cmd = e.metaKey;
   const k = e.key.toLowerCase();
+
+  if (e.ctrlKey && e.key === "`") {
+    e.preventDefault();
+    toggleTerminal();
+    return;
+  }
+  if (terminal.hasFocus()) {
+    // Everything but ⌘ shortcuts belongs to the shell; ⌘K clears like Terminal.app.
+    if (!cmd) return;
+    if (k === "k") {
+      e.preventDefault();
+      terminal.clear();
+      return;
+    }
+    if (k === "f" && !e.shiftKey) return;
+  }
 
   if (e.key === "Escape") {
     e.preventDefault();
@@ -543,6 +575,27 @@ $("theme-toggle").addEventListener("click", cycleTheme);
 systemDark.addEventListener("change", applyTheme);
 // Other windows share localStorage; keep them in sync when the theme changes there.
 window.addEventListener("storage", (e) => e.key === THEME_KEY && applyTheme());
+
+// Terminal panel resizing (drag its top edge).
+const TERM_KEY = "rotide.terminalHeight";
+function setTerminalHeight(px: number) {
+  px = Math.max(80, Math.min(window.innerHeight - 120, px));
+  document.documentElement.style.setProperty("--term-h", `${px}px`);
+  localStorage.setItem(TERM_KEY, String(px));
+}
+setTerminalHeight(Number(localStorage.getItem(TERM_KEY) ?? 240));
+$("terminal-resizer").addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  const move = (ev: MouseEvent) => setTerminalHeight(window.innerHeight - ev.clientY);
+  const up = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    app.classList.remove("resizing-v");
+  };
+  app.classList.add("resizing-v");
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+});
 
 // Sidebar resizing.
 $("resizer").addEventListener("mousedown", (e) => {

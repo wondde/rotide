@@ -1,4 +1,5 @@
 mod git;
+mod pty;
 mod search;
 
 use serde::Serialize;
@@ -235,6 +236,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .manage(pty::Ptys::default())
         .setup(|app| {
             app.state::<AppState>().empty.lock().unwrap().insert("main".into());
             // Direct binary invocation (`rotide.app/Contents/MacOS/rotide <path>`).
@@ -256,6 +258,7 @@ pub fn run() {
                 let state = window.app_handle().state::<AppState>();
                 state.empty.lock().unwrap().remove(window.label());
                 state.pending.lock().unwrap().remove(window.label());
+                window.app_handle().state::<pty::Ptys>().kill_window(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -270,7 +273,11 @@ pub fn run() {
             dismiss,
             git::git_status,
             git::git_diff,
-            search::search
+            search::search,
+            pty::pty_spawn,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_kill
         ])
         .build(tauri::generate_context!())
         .expect("error while building rotide")
