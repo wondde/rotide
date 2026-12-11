@@ -28,6 +28,10 @@ export interface Editor {
   view: EditorView;
   /** Replace the document. Resets undo history and scroll. */
   load(path: string, text: string, opts: { wrap: boolean }): Promise<void>;
+  /** The whole editor state (document, undo history, selection) for parking a tab. */
+  snapshot(): { state: EditorState; scroll: number };
+  /** Bring back a state taken with `snapshot`. */
+  restore(snap: { state: EditorState; scroll: number }): void;
   /** Replace the document but keep the scroll position (used for reloads from disk). */
   reload(text: string): void;
   setEditable(on: boolean): void;
@@ -124,6 +128,15 @@ export function createEditor(parent: HTMLElement, onChange: () => void): Editor 
       const support = desc.support ?? (await desc.load().catch(() => null));
       // Another file may have been opened while the grammar was loading.
       if (support && token === loadToken) view.dispatch({ effects: language.reconfigure(support) });
+    },
+    snapshot() {
+      return { state: view.state, scroll: view.scrollDOM.scrollTop };
+    },
+    restore(snap) {
+      loadToken++; // drop any grammar still loading for the previous file
+      view.setState(snap.state);
+      wrapping = wrap.get(snap.state) === EditorView.lineWrapping;
+      requestAnimationFrame(() => (view.scrollDOM.scrollTop = snap.scroll));
     },
     reload(text) {
       const top = view.scrollDOM.scrollTop;

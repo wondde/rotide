@@ -21,20 +21,102 @@ const ANSI = {
   },
 } satisfies Record<string, ITheme>;
 
-/** The bottom terminal panel: one login shell, started in the window's folder. */
+/** One shell: its xterm view, its pty id, and the element it renders into. */
+class Session {
+  term: Terminal;
+  fit = new FitAddon();
+  id: number | null = null;
+  title = "";
+  el = document.createElement("div");
+
+  constructor(
+    readonly n: number,
+    fontSize: number,
+    private onExit: (s: Session) => void,
+    private onTitle: () => void,
+  ) {
+    this.el.className = "session";
+    this.term = new Terminal({
+      fontFamily: MONO,
+      fontSize,
+      lineHeight: 1.2,
+      cursorBlink: true,
+      allowProposedApi: true,
+      macOptionIsMeta: true,
+      scrollback: 5000,
+    });
+    this.term.loadAddon(this.fit);
+    // ⌘ shortcuts and ⌃` / ⌃Tab belong to rotide's menu, not the shell.
+    this.term.attachCustomKeyEventHandler(
+      (e) => !(e.metaKey || (e.ctrlKey && (e.key === "`" || e.key === "Tab"))),
+    );
+    this.term.onData((data) => {
+      if (this.id !== null) void invoke("pty_write", { id: this.id, data });
+    });
+    this.term.onResize(({ cols, rows }) => {
+      if (this.id !== null) void invoke("pty_resize", { id: this.id, cols, rows });
+    });
+    this.term.onTitleChange((t) => {
+      this.title = t;
+      this.onTitle();
+    });
+  }
+
+  /** Attach to the page (xterm needs a visible element to measure) and start the shell. */
+  async start(host: HTMLElement, cwd: string) {
+    host.append(this.el);
+    this.term.open(this.el);
+    this.refit();
+    const onData = new Channel<ArrayBuffer | number[]>();
+    onData.onmessage = (chunk) =>
+      this.term.write(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : Uint8Array.from(chunk));
+    const onExit = new Channel<null>();
+    onExit.onmessage = () => this.onExit(this);
+    try {
+      this.id = await invoke<number>("pty_spawn", {
+        cwd,
+        cols: this.term.cols,
+        rows: this.term.rows,
+        onData,
+        onExit,
+      });
+    } catch (e) {
+      this.term.write(`\r\n\x1b[31m셸을 시작하지 못했어요: ${e}\x1b[0m\r\n`);
+    }
+  }
+
+  dispose() {
+    if (this.id !== null) void invoke("pty_kill", { id: this.id });
+    this.id = null;
+    this.term.dispose();
+    this.el.remove();
+  }
+
+  refit() {
+    if (!this.el.isConnected || !this.el.clientHeight) return;
+    try {
+      this.fit.fit();
+    } catch {
+      // xterm throws if measured before its renderer is ready; the next resize fixes it.
+    }
+  }
+}
+
+/** The bottom terminal panel: a row of shell tabs over the active shell. */
 export class TerminalPanel {
-  private term: Terminal | null = null;
-  private fit = new FitAddon();
-  private id: number | null = null;
-  private starting = false;
-  private cwd = "";
+  private sessions: Session[] = [];
+  private active = -1;
+  private counter = 0;
   private fontSize = 13;
 
   constructor(
     private panel: HTMLElement,
     private host: HTMLElement,
+    private tabBar: HTMLElement,
+    /** Folder new shells start in (the window's root). */
+    private cwd: () => string,
   ) {
-    new ResizeObserver(() => this.refit()).observe(host);
+    new ResizeObserver(() => this.current()?.refit()).observe(host);
   }
 
   get isOpen() {
@@ -45,14 +127,29 @@ export class TerminalPanel {
     return this.panel.contains(document.activeElement);
   }
 
-  /** Show the panel; start a shell in `cwd` if none is running. */
+  /** Show the panel, starting a first shell if there is none. */
   async open(cwd: string) {
-    this.panel.hidden = false;
-    document.body.classList.add("terminal-open");
-    const term = this.ensureTerm();
-    this.refit();
-    if (this.id === null) await this.start(cwd);
-    term.focus();
+    this.show();
+    if (!this.sessions.length) await this.newSession(cwd);
+    else this.focus();
+  }
+
+  async newSession(cwd: string) {
+    this.show();
+    const s = new Session(
+      ++this.counter,
+      this.fontSize,
+      (done) => this.remove(done),
+      () => this.render(),
+    );
+    this.sessions.push(s);
+    this.active = this.sessions.length - 1;
+    this.applyThemeTo(s);
+    // Make it the visible one before starting: xterm measures its element on open.
+    this.sessions.forEach((x, j) => x.el.classList.toggle("active", j === this.active));
+    this.render();
+    await s.start(this.host, cwd);
+    this.select(this.active);
   }
 
   hide() {
@@ -60,33 +157,47 @@ export class TerminalPanel {
     document.body.classList.remove("terminal-open");
   }
 
-  /** End the shell and clear the screen (used when the window is put away). */
+  /** ⌘W in the terminal: end the active shell. */
+  closeActive() {
+    const s = this.current();
+    if (s) this.remove(s);
+  }
+
+  cycle(d: number) {
+    if (this.sessions.length > 1) this.select((this.active + d + this.sessions.length) % this.sessions.length);
+  }
+
+  /** End every shell and hide (used when the window is put away). */
   kill() {
-    if (this.id !== null) void invoke("pty_kill", { id: this.id });
-    this.id = null;
-    this.term?.reset();
+    for (const s of this.sessions) s.dispose();
+    this.sessions = [];
+    this.active = -1;
+    this.render();
     this.hide();
   }
 
   clear() {
-    this.term?.clear();
+    this.current()?.term.clear();
   }
 
   setFontSize(px: number) {
     this.fontSize = px;
-    if (this.term) {
-      this.term.options.fontSize = px;
-      this.refit();
+    for (const s of this.sessions) {
+      s.term.options.fontSize = px;
+      s.refit();
     }
   }
 
   /** Re-read colors from the page's CSS variables after a theme change. */
   applyTheme() {
-    if (!this.term) return;
+    for (const s of this.sessions) this.applyThemeTo(s);
+  }
+
+  private applyThemeTo(s: Session) {
     const css = getComputedStyle(document.documentElement);
     const v = (name: string) => css.getPropertyValue(name).trim();
     const dark = document.documentElement.dataset.theme === "dark";
-    this.term.options.theme = {
+    s.term.options.theme = {
       ...ANSI[dark ? "dark" : "light"],
       background: v("--bg-side"),
       foreground: v("--fg"),
@@ -96,65 +207,68 @@ export class TerminalPanel {
     };
   }
 
-  private ensureTerm(): Terminal {
-    if (this.term) return this.term;
-    const term = new Terminal({
-      fontFamily: MONO,
-      fontSize: this.fontSize,
-      lineHeight: 1.2,
-      cursorBlink: true,
-      allowProposedApi: true,
-      macOptionIsMeta: true,
-      scrollback: 5000,
-    });
-    term.loadAddon(this.fit);
-    term.open(this.host);
-    this.term = term;
-    this.applyTheme();
-
-    // ⌘ shortcuts and ⌃` belong to rotide, not the shell.
-    term.attachCustomKeyEventHandler((e) => !(e.metaKey || (e.ctrlKey && e.key === "`")));
-    term.onData((data) => {
-      if (this.id !== null) void invoke("pty_write", { id: this.id, data });
-      else if (!this.starting) void this.start(this.cwd); // any key restarts an exited shell
-    });
-    term.onResize(({ cols, rows }) => {
-      if (this.id !== null) void invoke("pty_resize", { id: this.id, cols, rows });
-    });
-    return term;
+  private current(): Session | undefined {
+    return this.sessions[this.active];
   }
 
-  private async start(cwd: string) {
-    const term = this.ensureTerm();
-    this.cwd = cwd;
-    this.starting = true;
-    const onData = new Channel<ArrayBuffer | number[]>();
-    onData.onmessage = (chunk) => term.write(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : Uint8Array.from(chunk));
-    const onExit = new Channel<null>();
-    let id: number | null = null;
-    onExit.onmessage = () => {
-      if (id !== null) void invoke("pty_kill", { id });
-      if (this.id === id) {
-        this.id = null;
-        term.write("\r\n\x1b[2m[셸이 종료됐어요 · 아무 키나 누르면 다시 시작해요]\x1b[0m\r\n");
-      }
-    };
-    try {
-      id = await invoke<number>("pty_spawn", { cwd, cols: term.cols, rows: term.rows, onData, onExit });
-      this.id = id;
-    } catch (e) {
-      term.write(`\r\n\x1b[31m셸을 시작하지 못했어요: ${e}\x1b[0m\r\n`);
-    } finally {
-      this.starting = false;
-    }
+  private show() {
+    this.panel.hidden = false;
+    document.body.classList.add("terminal-open");
   }
 
-  private refit() {
-    if (!this.term || this.panel.hidden || !this.host.clientHeight) return;
-    try {
-      this.fit.fit();
-    } catch {
-      // xterm throws if measured before its renderer is ready; the next resize fixes it.
+  private focus() {
+    const s = this.current();
+    if (!s) return;
+    s.refit();
+    s.term.focus();
+  }
+
+  private select(i: number) {
+    this.active = i;
+    this.sessions.forEach((s, j) => s.el.classList.toggle("active", j === i));
+    this.render();
+    // The newly visible shell may have missed resizes while hidden.
+    requestAnimationFrame(() => this.focus());
+  }
+
+  private remove(s: Session) {
+    const i = this.sessions.indexOf(s);
+    if (i < 0) return;
+    s.dispose();
+    this.sessions.splice(i, 1);
+    if (!this.sessions.length) {
+      this.active = -1;
+      this.render();
+      this.hide();
+      return;
     }
+    this.select(Math.min(i, this.sessions.length - 1));
+  }
+
+  private render() {
+    this.tabBar.replaceChildren(
+      ...this.sessions.map((s, i) => {
+        const tab = document.createElement("div");
+        tab.className = "ttab" + (i === this.active ? " active" : "");
+        // Shell titles often look like "user@host: ~/dir"; keep the useful tail.
+        const title = s.title.replace(/^[^:]*:\s*/, "") || `셸 ${s.n}`;
+        const name = Object.assign(document.createElement("span"), { className: "name", textContent: title });
+        const close = Object.assign(document.createElement("span"), { className: "close", textContent: "×" });
+        close.onclick = (e) => {
+          e.stopPropagation();
+          this.remove(s);
+        };
+        tab.title = s.title || `셸 ${s.n}`;
+        tab.onclick = () => this.select(i);
+        tab.append(name, close);
+        return tab;
+      }),
+      Object.assign(document.createElement("button"), {
+        className: "tnew",
+        textContent: "+",
+        title: "새 터미널 (⌃⇧`)",
+        onclick: () => void this.newSession(this.cwd()),
+      }),
+    );
   }
 }

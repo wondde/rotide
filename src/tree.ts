@@ -20,6 +20,8 @@ export class Tree {
     private el: HTMLElement,
     private focusEl: HTMLElement,
     private onOpen: (path: string) => void,
+    /** Double-click: open the file in a pinned tab. */
+    private onPin: (path: string) => void,
   ) {
     el.addEventListener("click", (e) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>(".row");
@@ -28,6 +30,11 @@ export class Tree {
       this.focusEl.focus();
       if (entry.is_dir) this.toggle(entry.path);
       else this.choose(entry.path);
+    });
+    el.addEventListener("dblclick", (e) => {
+      const row = (e.target as HTMLElement).closest<HTMLElement>(".row");
+      const entry = row && this.rows[Number(row.dataset.i)]?.entry;
+      if (entry && !entry.is_dir) this.onPin(entry.path);
     });
     focusEl.addEventListener("keydown", (e) => this.onKey(e));
   }

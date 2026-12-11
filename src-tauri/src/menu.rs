@@ -33,7 +33,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&sep()?)
         .item(&item(app, "save", "저장", "CmdOrCtrl+S")?)
         .item(&sep()?)
-        .item(&item(app, "close", "창 닫기", "CmdOrCtrl+W")?)
+        .item(&item(app, "close", "탭 닫기", "CmdOrCtrl+W")?)
+        .item(&item(app, "close-window", "창 닫기", "CmdOrCtrl+Shift+W")?)
         .build()?;
 
     let edit = SubmenuBuilder::new(app, "편집")
@@ -53,6 +54,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let view = SubmenuBuilder::new(app, "보기")
         .item(&item(app, "sidebar", "사이드바 보기/가리기", "CmdOrCtrl+B")?)
         .item(&item(app, "terminal", "터미널 열기/닫기", "Ctrl+`")?)
+        .item(&item(app, "new-terminal", "새 터미널", "Ctrl+Shift+`")?)
         .item(&item(app, "terminal-clear", "터미널 지우기", "CmdOrCtrl+K")?)
         .item(&sep()?)
         .item(&item(app, "wrap", "줄 바꿈", "Alt+Z")?)
@@ -65,6 +67,15 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&item(app, "reload", "다시 읽기", "CmdOrCtrl+R")?)
         .build()?;
 
+    let mut go = SubmenuBuilder::new(app, "이동")
+        .item(&item(app, "next-tab", "다음 탭", "Ctrl+Tab")?)
+        .item(&item(app, "prev-tab", "이전 탭", "Ctrl+Shift+Tab")?)
+        .item(&sep()?);
+    for n in 1..=8 {
+        go = go.item(&item(app, &format!("tab-{n}"), &format!("{n}번째 탭"), &format!("CmdOrCtrl+{n}"))?);
+    }
+    let go = go.item(&item(app, "tab-9", "마지막 탭", "CmdOrCtrl+9")?).build()?;
+
     let window = SubmenuBuilder::new(app, "윈도우")
         .item(&PredefinedMenuItem::minimize(app, Some("최소화"))?)
         .item(&PredefinedMenuItem::maximize(app, Some("확대/축소"))?)
@@ -72,7 +83,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&PredefinedMenuItem::fullscreen(app, Some("전체 화면"))?)
         .build()?;
 
-    MenuBuilder::new(app).items(&[&app_menu, &file, &edit, &view, &window]).build()
+    MenuBuilder::new(app).items(&[&app_menu, &file, &edit, &view, &go, &window]).build()
 }
 
 /// Send a menu command to the window the user is looking at.

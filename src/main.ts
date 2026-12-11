@@ -45,14 +45,20 @@ const GIT_LABEL: Record<GitState, string> = {
 const editor = createEditor($("editor"), () => {
   if (!state.dirty) {
     state.dirty = true;
+    pinActive(); // an edited tab is never replaced by browsing
     updateStatus();
   }
 });
-const tree = new Tree($("tree"), $("sidebar"), (p) => void openFile(p));
+const tree = new Tree(
+  $("tree"),
+  $("sidebar"),
+  (p) => void openFile(p),
+  (p) => void openFile(p, { pin: true }),
+);
 const palette = new Palette(
   $("palette"),
   $<HTMLInputElement>("palette-input"),
-  (p) => void openFile(p).then(() => tree.reveal(p)),
+  (p) => void openFile(p, { pin: true }).then(() => tree.reveal(p)),
   () => focusContent(),
 );
 
@@ -69,7 +75,7 @@ const search = new SearchPanel(
 
 /** Show a search result: open the file, switch markdown to source, select the match. */
 async function goToHit(hit: Hit, commit: boolean) {
-  if (hit.path !== state.file) await openFile(hit.path);
+  if (hit.path !== state.file || commit) await openFile(hit.path, { pin: commit });
   if (hit.path !== state.file) return; // opening was cancelled or failed
   if (!state.isText) return;
   if (state.mode === "markdown") setMode("code");
@@ -87,7 +93,7 @@ function openSearch() {
   search.open(tree.root, sel.includes("\n") ? "" : sel);
 }
 
-const terminal = new TerminalPanel($("terminal"), $("terminal-host"));
+const terminal = new TerminalPanel($("terminal"), $("terminal-host"), $("terminal-tabs"), () => tree.root);
 
 /** ⌃`: open the terminal, focus it if it's open elsewhere, or hide it if it has focus. */
 function toggleTerminal() {
@@ -96,6 +102,191 @@ function toggleTerminal() {
     terminal.hide();
     focusContent();
   }
+}
+
+// ---------- file tabs ----------
+
+interface Snapshot {
+  editor: ReturnType<typeof editor.snapshot> | null;
+  mdScroll: number;
+  mode: Mode;
+  isText: boolean;
+  editing: boolean;
+  dirty: boolean;
+  mtime: number;
+  conflictWarned: boolean;
+}
+interface Tab {
+  path: string;
+  /** Preview tabs (not pinned) get replaced by the next file you browse to. */
+  pinned: boolean;
+  /** Saved view state while the tab is in the background. */
+  snap: Snapshot | null;
+}
+
+const tabs: Tab[] = [];
+let activeTab = -1;
+
+function pinActive() {
+  const t = tabs[activeTab];
+  if (t && !t.pinned) {
+    t.pinned = true;
+    renderTabs();
+  }
+}
+
+/** Park the visible file's state in its tab before showing another one. */
+function snapshotActive() {
+  const t = tabs[activeTab];
+  if (!t || t.path !== state.file) return;
+  t.snap = {
+    editor: state.isText ? editor.snapshot() : null,
+    mdScroll: $("markdown").scrollTop,
+    mode: state.mode,
+    isText: state.isText,
+    editing: state.editing,
+    dirty: state.dirty,
+    mtime: state.mtime,
+    conflictWarned: state.conflictWarned,
+  };
+}
+
+/** Show `path`: switch to its tab, reuse the preview tab, or add a new tab. */
+async function openFile(path: string, opts: { pin?: boolean } = {}) {
+  const existing = tabs.findIndex((t) => t.path === path);
+  if (existing >= 0) {
+    if (opts.pin) tabs[existing].pinned = true;
+    if (existing !== activeTab || path !== state.file) await activateTab(existing);
+    else renderTabs();
+    return;
+  }
+  snapshotActive();
+  const tab: Tab = { path, pinned: !!opts.pin, snap: null };
+  const preview = tabs.findIndex((t) => !t.pinned);
+  if (!opts.pin && preview >= 0) {
+    tabs[preview] = tab;
+    activeTab = preview;
+  } else {
+    activeTab += 1;
+    tabs.splice(activeTab, 0, tab);
+  }
+  renderTabs();
+  await loadFile(path);
+}
+
+async function activateTab(i: number) {
+  const t = tabs[i];
+  if (!t) return;
+  snapshotActive();
+  activeTab = i;
+  renderTabs();
+  const snap = t.snap;
+  t.snap = null;
+  if (!snap || (snap.mode !== "code" && snap.mode !== "markdown")) {
+    await loadFile(t.path);
+  } else {
+    state.file = t.path;
+    Object.assign(state, {
+      isText: snap.isText,
+      editing: snap.editing,
+      dirty: snap.dirty,
+      mtime: snap.mtime,
+      conflictWarned: snap.conflictWarned,
+    });
+    if (snap.editor) editor.restore(snap.editor);
+    if (snap.mode === "markdown") {
+      await renderMarkdown($("markdown"), editor.text(), dirname(t.path));
+      setMode("markdown");
+      $("markdown").scrollTop = snap.mdScroll;
+    } else setMode("code");
+    updateStatus();
+    void refreshGit();
+    void checkDisk(); // catch changes made while the tab was in the background
+  }
+  if (tree.root && t.path.startsWith(tree.root + "/")) void tree.reveal(t.path);
+}
+
+/** Close tab `i`, asking about unsaved edits first. Returns false if that failed. */
+async function closeTab(i: number): Promise<boolean> {
+  const t = tabs[i];
+  if (!t) return true;
+  const dirty = i === activeTab ? state.dirty : !!t.snap?.dirty;
+  if (dirty) {
+    if (i !== activeTab) await activateTab(i);
+    if (!(await confirmLeave())) return false;
+    i = activeTab;
+  }
+  tabs.splice(i, 1);
+  if (i < activeTab) activeTab--;
+  else if (i === activeTab) {
+    activeTab = -1;
+    if (tabs.length) await activateTab(Math.min(i, tabs.length - 1));
+    else showFolderHome();
+  }
+  renderTabs();
+  return true;
+}
+
+/** Close every tab, asking about each unsaved one first. Returns false if a save failed. */
+async function closeAllTabs(): Promise<boolean> {
+  for (let i = 0; i < tabs.length; i++) {
+    const dirty = i === activeTab ? state.dirty : !!tabs[i].snap?.dirty;
+    if (!dirty) continue;
+    await activateTab(i);
+    if (!(await confirmLeave())) return false;
+  }
+  if (!tabs.length) return true;
+  tabs.length = 0;
+  activeTab = -1;
+  showFolderHome();
+  return true;
+}
+
+function cycleTab(d: number) {
+  if (tabs.length > 1) void activateTab((activeTab + d + tabs.length) % tabs.length);
+}
+
+function renderTabs() {
+  const bar = $("tabs");
+  app.classList.toggle("has-tabs", tabs.length > 0);
+  // Same file name twice? Show the parent folder to tell them apart.
+  const counts = new Map<string, number>();
+  for (const t of tabs) counts.set(basename(t.path), (counts.get(basename(t.path)) ?? 0) + 1);
+  bar.replaceChildren(
+    ...tabs.map((t, i) => {
+      const el = document.createElement("div");
+      const dirty = i === activeTab ? state.dirty && state.file === t.path : !!t.snap?.dirty;
+      el.className = "tab" + (i === activeTab ? " active" : "") + (t.pinned ? "" : " preview") + (dirty ? " dirty" : "");
+      el.title = t.path;
+      const name = Object.assign(document.createElement("span"), { className: "name", textContent: basename(t.path) });
+      el.append(name);
+      if ((counts.get(basename(t.path)) ?? 0) > 1) {
+        el.append(Object.assign(document.createElement("span"), { className: "hint", textContent: basename(dirname(t.path)) }));
+      }
+      const close = Object.assign(document.createElement("span"), { className: "close", textContent: "×" });
+      close.onclick = (e) => {
+        e.stopPropagation();
+        void closeTab(i);
+      };
+      el.append(close);
+      el.onmousedown = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          void closeTab(i);
+        }
+      };
+      el.onclick = () => void activateTab(i);
+      el.ondblclick = () => ((t.pinned = true), renderTabs());
+      return el;
+    }),
+  );
+  bar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** No tab open: show the folder's landing message. */
+function showFolderHome() {
+  Object.assign(state, { file: "", isText: false, editing: false, dirty: false, mtime: 0 });
+  showMessage(basename(tree.root) || "rotide", "왼쪽에서 파일을 고르거나 ⌘P로 찾아보세요.");
 }
 
 // ---------- view switching ----------
@@ -136,6 +327,7 @@ function updateStatus() {
     });
   }
   $("dirty").style.visibility = state.dirty ? "visible" : "hidden";
+  renderTabs();
   const lang = !state.isText ? "" : isMarkdown(state.file) ? "Markdown" : languageFor(state.file)?.name ?? "Plain Text";
   $("lang").textContent = state.mode === "code" ? `${lang} · ${editor.view.state.doc.lines}줄` : lang;
   const git = state.git[state.file];
@@ -170,27 +362,28 @@ async function openTarget(path: string) {
     toast(String(e));
     return;
   }
-  if (!(await confirmLeave())) return;
-  void api.markUsed();
-  app.classList.remove("no-root");
-  rememberRecent(resolved.file ?? resolved.root);
   if (resolved.root !== tree.root) {
+    // A different folder replaces this window's tabs.
+    if (!(await closeAllTabs())) return;
     state.git = {};
     await tree.setRoot(resolved.root);
   }
+  void api.markUsed();
+  app.classList.remove("no-root");
+  rememberRecent(resolved.file ?? resolved.root);
   if (resolved.file) {
-    await openFile(resolved.file, true);
+    await openFile(resolved.file, { pin: true });
     await tree.reveal(resolved.file);
   } else {
     // A folder: show its README if it has one, like GitHub does.
     const entries = await api.listDir(resolved.root).catch(() => []);
     const readme = entries.find((e) => !e.is_dir && /^readme(\.(md|markdown|txt))?$/i.test(e.name));
     if (readme) {
-      await openFile(readme.path, true);
+      await openFile(readme.path);
       tree.selected = readme.path;
       await tree.reveal(readme.path);
-    } else {
-      showMessage(`${basename(resolved.root)}`, "왼쪽에서 파일을 고르거나 ⌘P로 찾아보세요.");
+    } else if (!tabs.length) {
+      showFolderHome();
     }
     $("sidebar").focus();
     void refreshGit();
@@ -211,13 +404,8 @@ async function confirmLeave(): Promise<boolean> {
   return true;
 }
 
-async function openFile(path: string, skipConfirm = false) {
-  if (path === state.file && !skipConfirm) return;
-  if (!skipConfirm && !(await confirmLeave())) {
-    tree.selected = state.file;
-    await tree.reveal(state.file);
-    return;
-  }
+/** Read `path` from disk and show it in the view (the tab bookkeeping is done by the caller). */
+async function loadFile(path: string) {
   state.file = path;
   state.dirty = false;
   state.editing = false;
@@ -306,6 +494,8 @@ function showMessage(title: string, detail: string, withActions = false) {
 }
 
 function showWelcome() {
+  tabs.length = 0;
+  activeTab = -1;
   Object.assign(state, { file: "", isText: false, editing: false, dirty: false, mtime: 0 });
   tree.clear();
   app.classList.add("no-root");
@@ -506,8 +696,24 @@ async function runCommand(id: string) {
     case "save":
       if (state.dirty) await saveFile();
       break;
-    case "close":
-      if (await confirmLeave()) await api.dismiss();
+    case "close": // ⌘W: the terminal tab if it has focus, else the file tab, else the window
+      if (inTerminal) terminal.closeActive();
+      else if (tabs.length) await closeTab(activeTab);
+      else await dismissWindow();
+      break;
+    case "close-window":
+      await dismissWindow();
+      break;
+    case "next-tab":
+      if (inTerminal) terminal.cycle(1);
+      else cycleTab(1);
+      break;
+    case "prev-tab":
+      if (inTerminal) terminal.cycle(-1);
+      else cycleTab(-1);
+      break;
+    case "new-terminal":
+      void terminal.newSession(tree.root);
       break;
     case "edit":
       await setEditing(!state.editing);
@@ -544,6 +750,13 @@ async function runCommand(id: string) {
     case "font-reset":
       setFontSize(13);
       break;
+    default:
+      if (id.startsWith("tab-")) {
+        const n = Number(id.slice(4));
+        // ⌘9 is always the last tab, like browsers.
+        void activateTab(n === 9 ? tabs.length - 1 : n - 1);
+      }
+      break;
     case "reload":
       state.mtime = 0;
       void checkDisk();
@@ -560,8 +773,13 @@ window.addEventListener("keydown", async (e) => {
   if (state.editing) await setEditing(false);
   else if (state.mode === "code" && isMarkdown(state.file)) await showMarkdown(editor.text());
   else if (search.isOpen) search.close();
-  else if (await confirmLeave()) await api.dismiss();
+  else await dismissWindow();
 });
+
+/** Put the window away after settling every unsaved tab. */
+async function dismissWindow() {
+  if (await closeAllTabs()) await api.dismiss();
+}
 
 // Links in rendered markdown: local files open in rotide, web links in the browser.
 $("markdown").addEventListener("click", (e) => {
