@@ -138,8 +138,10 @@ kbd {
 #crumbs .leaf { color: var(--fg); }
 #status { display: flex; align-items: center; gap: 10px; color: var(--fg-dim); font-size: 12px; white-space: nowrap; }
 #dirty { color: var(--accent); visibility: hidden; }
-#theme-toggle { font-size: 13px; padding: 1px 7px; border-color: transparent; background: none; color: var(--fg-dim); }
-#theme-toggle:hover { background: var(--bg-hover); color: var(--fg); }
+#theme-toggle, #terminal-toggle { font-size: 13px; padding: 1px 7px; border-color: transparent; background: none; color: var(--fg-dim); }
+#theme-toggle:hover, #terminal-toggle:hover { background: var(--bg-hover); color: var(--fg); }
+#terminal-toggle { font-family: var(--mono); font-size: 11px; font-weight: 600; }
+body.terminal-open #terminal-toggle { background: var(--bg-select); color: var(--fg); }
 #mode-toggle { font-size: 12px; padding: 2px 10px; }
 #mode-toggle.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 

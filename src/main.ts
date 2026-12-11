@@ -572,6 +572,12 @@ $("markdown").addEventListener("click", (e) => {
 
 $("mode-toggle").addEventListener("click", () => void setEditing(!state.editing));
 $("theme-toggle").addEventListener("click", cycleTheme);
+$("terminal-toggle").addEventListener("click", () => {
+  if (terminal.isOpen) {
+    terminal.hide();
+    focusContent();
+  } else void terminal.open(tree.root);
+});
 systemDark.addEventListener("change", applyTheme);
 // Other windows share localStorage; keep them in sync when the theme changes there.
 window.addEventListener("storage", (e) => e.key === THEME_KEY && applyTheme());
