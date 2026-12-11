@@ -490,68 +490,77 @@ function setSidebarWidth(px: number) {
 
 // ---------- input ----------
 
-window.addEventListener("keydown", async (e) => {
-  if (e.defaultPrevented || palette.isOpen) return;
-  // ⌘ only: ⌃ combos stay free for the shell (⌃C, ⌃R, …) and the editor.
-  const cmd = e.metaKey;
-  const k = e.key.toLowerCase();
-
-  if (e.ctrlKey && e.key === "`") {
-    e.preventDefault();
-    toggleTerminal();
-    return;
-  }
-  if (terminal.hasFocus()) {
-    // Everything but ⌘ shortcuts belongs to the shell; ⌘K clears like Terminal.app.
-    if (!cmd) return;
-    if (k === "k") {
-      e.preventDefault();
+/** Run a menu command. Shortcuts are menu accelerators, so this is also the keyboard path. */
+async function runCommand(id: string) {
+  const inTerminal = terminal.hasFocus();
+  switch (id) {
+    case "open":
+    case "open-folder": {
+      const picked = await openDialog({ directory: id === "open-folder", multiple: false });
+      if (typeof picked === "string") await openTarget(picked);
+      break;
+    }
+    case "quick-open":
+      palette.open(tree.root);
+      break;
+    case "save":
+      if (state.dirty) await saveFile();
+      break;
+    case "close":
+      if (await confirmLeave()) await api.dismiss();
+      break;
+    case "edit":
+      await setEditing(!state.editing);
+      break;
+    case "find":
+      if (inTerminal || !state.isText) break;
+      if (state.mode === "markdown") setMode("code");
+      editor.find();
+      break;
+    case "find-folder":
+      openSearch();
+      break;
+    case "sidebar":
+      app.classList.toggle("sidebar-hidden");
+      break;
+    case "terminal":
+      toggleTerminal();
+      break;
+    case "terminal-clear":
       terminal.clear();
-      return;
-    }
-    if (k === "f" && !e.shiftKey) return;
-  }
-
-  if (e.key === "Escape") {
-    e.preventDefault();
-    if (state.editing) await setEditing(false);
-    else if (state.mode === "code" && isMarkdown(state.file)) await showMarkdown(editor.text());
-    else if (search.isOpen) search.close();
-    else if (await confirmLeave()) await api.dismiss();
-    return;
-  }
-  if (!cmd) {
-    if (e.altKey && e.code === "KeyZ") {
-      e.preventDefault();
+      break;
+    case "wrap":
       toast(editor.toggleWrap() ? "줄 바꿈 켬" : "줄 바꿈 끔");
-    }
-    return;
+      break;
+    case "theme":
+      cycleTheme();
+      break;
+    case "font-up":
+      setFontSize(fontSize() + 1);
+      break;
+    case "font-down":
+      setFontSize(fontSize() - 1);
+      break;
+    case "font-reset":
+      setFontSize(13);
+      break;
+    case "reload":
+      state.mtime = 0;
+      void checkDisk();
+      void tree.refresh();
+      break;
   }
+}
 
-  const handled = () => e.preventDefault();
-  if (k === "l" && e.shiftKey) (handled(), cycleTheme());
-  else if (k === "p" && !e.shiftKey) (handled(), palette.open(tree.root));
-  else if (k === "o") {
-    handled();
-    const picked = await openDialog({ directory: e.shiftKey, multiple: false });
-    if (typeof picked === "string") await openTarget(picked);
-  } else if (k === "e") (handled(), void setEditing(!state.editing));
-  else if (k === "s") {
-    handled();
-    if (state.dirty) await saveFile();
-  } else if (k === "f" && e.shiftKey) {
-    handled();
-    openSearch();
-  } else if (k === "f" && state.isText) {
-    handled();
-    if (state.mode === "markdown") setMode("code");
-    editor.find();
-  } else if (k === "b") (handled(), app.classList.toggle("sidebar-hidden"));
-  else if (k === "=" || k === "+") (handled(), setFontSize(fontSize() + 1));
-  else if (k === "-") (handled(), setFontSize(fontSize() - 1));
-  else if (k === "0") (handled(), setFontSize(13));
-  else if (k === "r") (handled(), (state.mtime = 0), void checkDisk(), void tree.refresh());
-  else if (k === "w") (handled(), (await confirmLeave()) && (await api.dismiss()));
+// Esc is the one shortcut that isn't in the menu: it backs out one step, then closes the window.
+window.addEventListener("keydown", async (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || palette.isOpen) return;
+  if (terminal.hasFocus()) return; // vim and friends need Esc
+  e.preventDefault();
+  if (state.editing) await setEditing(false);
+  else if (state.mode === "code" && isMarkdown(state.file)) await showMarkdown(editor.text());
+  else if (search.isOpen) search.close();
+  else if (await confirmLeave()) await api.dismiss();
 });
 
 // Links in rendered markdown: local files open in rotide, web links in the browser.
@@ -634,6 +643,7 @@ async function init() {
   const self = getCurrentWebviewWindow();
   await self.listen("open-path", () => void takePending());
   await self.listen("reset", () => showWelcome());
+  await self.listen<string>("menu", (e) => void runCommand(e.payload));
   await getCurrentWebview().onDragDropEvent((e) => {
     app.classList.toggle("dragging", e.payload.type === "enter" || e.payload.type === "over");
     if (e.payload.type === "drop" && e.payload.paths[0]) void openTarget(e.payload.paths[0]);

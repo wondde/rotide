@@ -1,4 +1,5 @@
 mod git;
+mod menu;
 mod pty;
 mod search;
 
@@ -237,6 +238,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .manage(pty::Ptys::default())
+        .menu(|app| menu::build(app))
+        .on_menu_event(|app, event| menu::dispatch(app, event.id().as_ref()))
         .setup(|app| {
             app.state::<AppState>().empty.lock().unwrap().insert("main".into());
             // Direct binary invocation (`rotide.app/Contents/MacOS/rotide <path>`).
